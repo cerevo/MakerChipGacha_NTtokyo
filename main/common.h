@@ -155,8 +155,8 @@ esp_err_t init_gpio(void);
 bool validate_pulse_sequence(uint32_t pulse_count);  // パルス品質検証関数
 
 void ledc_setup();
-void servo_0to180(void);
-void servo_180to0(void);
+void servo_mintomax(void);
+void servo_maxtomin(void);
 
 // LCD関連関数
 #define LCD_IF_SPI

@@ -13,6 +13,12 @@
 #define SERVO_PWM_FREQ        50
 #define SERVO_PWM_BITWIDTH    LEDC_TIMER_14_BIT
 
+#define DEG_MIN 0.0f
+#define DEG_MAX 90.0f
+#define DEG_ADD 1.0f   // より細かく刻む
+#define MOVE_TIME 1000  // msec
+#define ADD_DELAY 10   // より短いディレイで滑らかに
+
 // 角度→デューティ変換（サーボ用: 0-180度→0.5ms-2.5ms）
 static uint32_t angle_to_duty(float deg)
 {
@@ -32,29 +38,39 @@ void servo_to0(void)
     ledc_update_duty(SERVO_LEDC_MODE, SERVO_LEDC_CHANNEL);
 }
 
-void servo_0to180(void)
+void servo_mintomax(void)
 {
-    for (float deg = 0.0f; deg <= 180.0f; deg += 5.0f) {
-        ledc_set_duty(SERVO_LEDC_MODE, SERVO_LEDC_CHANNEL, angle_to_duty(deg));
-        ledc_update_duty(SERVO_LEDC_MODE, SERVO_LEDC_CHANNEL);
-        vTaskDelay(pdMS_TO_TICKS(50));
-    }
+  for (float deg = DEG_MIN; deg <= DEG_MAX; deg += DEG_ADD) {
+    ledc_set_duty(SERVO_LEDC_MODE, SERVO_LEDC_CHANNEL, angle_to_duty(deg));
+    ledc_update_duty(SERVO_LEDC_MODE, SERVO_LEDC_CHANNEL);
+    vTaskDelay(pdMS_TO_TICKS(ADD_DELAY));
+  }
+  /*
+  // さらに滑らかにしたい場合はfade APIも利用可能:
+  // ledc_set_fade_with_time(SERVO_LEDC_MODE, SERVO_LEDC_CHANNEL, angle_to_duty(DEG_MAX), MOVE_TIME);
+  // ledc_fade_start(SERVO_LEDC_MODE, SERVO_LEDC_CHANNEL, LEDC_FADE_WAIT_DONE);
+  */
 }
 
-void servo_180to0(void)
+void servo_maxtomin(void)
 {
-    for (float deg = 180.0f; deg >= 0.0f; deg -= 5.0f) {
-        ledc_set_duty(SERVO_LEDC_MODE, SERVO_LEDC_CHANNEL, angle_to_duty(deg));
-        ledc_update_duty(SERVO_LEDC_MODE, SERVO_LEDC_CHANNEL);
-        vTaskDelay(pdMS_TO_TICKS(50));
-    }
+  for (float deg = DEG_MAX; deg >= DEG_MIN; deg -= DEG_ADD) {
+    ledc_set_duty(SERVO_LEDC_MODE, SERVO_LEDC_CHANNEL, angle_to_duty(deg));
+    ledc_update_duty(SERVO_LEDC_MODE, SERVO_LEDC_CHANNEL);
+    vTaskDelay(pdMS_TO_TICKS(ADD_DELAY));
+  }
+  /*
+  // さらに滑らかにしたい場合はfade APIも利用可能:
+  // ledc_set_fade_with_time(SERVO_LEDC_MODE, SERVO_LEDC_CHANNEL, angle_to_duty(DEG_MIN), MOVE_TIME);
+  // ledc_fade_start(SERVO_LEDC_MODE, SERVO_LEDC_CHANNEL, LEDC_FADE_WAIT_DONE);
+  */
 }
 
 void servo_demo_180(void)
 {
-    servo_0to180();
+    servo_mintomax();
     vTaskDelay(pdMS_TO_TICKS(1000));
-    servo_180to0();
+    servo_maxtomin();
     vTaskDelay(pdMS_TO_TICKS(1000));
 }
 
