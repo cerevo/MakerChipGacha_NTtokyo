@@ -243,6 +243,57 @@ void check_reset_button(void)
     }
 }
 
+// チップ送出ボタンチェック機能
+void check_chip_eject_button(void)
+{
+    static TickType_t button_press_start = 0;
+    static bool button_pressed = false;
+    static int last_button_state = -1;  // 初回の状態変化を検出するため
+    
+    int button_state = gpio_get_level(CHIP_EJECT_PIN);
+    
+    // デバッグ：ボタン状態の変化をログ出力
+    if (button_state != last_button_state) {
+        // ESP_LOGI(TAG, "ボタン状態変化: %d -> %d", last_button_state, button_state);
+        last_button_state = button_state;
+    }
+    
+    if (button_state == 0 && !button_pressed) {
+        // ボタンが押され始めた
+        button_pressed = true;
+        button_press_start = xTaskGetTickCount();
+        // ESP_LOGI(TAG, "BOOTボタン Pushed");
+
+    } else if (button_state == 1 && button_pressed) {
+        // ボタンが離された
+        TickType_t press_duration = xTaskGetTickCount() - button_press_start;
+        button_pressed = false;
+        int press_duration_ms = (int)(press_duration * portTICK_PERIOD_MS);
+        // ESP_LOGI(TAG, "BOOTボタン Released（押下時間: %lu ms）", (unsigned long)press_duration_ms);
+
+        if(press_duration_ms > CHIP_EJECT_YOBI_TIME_MS){
+            ESP_LOGI(TAG, "予備処理");
+        }
+    } else if (button_state == 0 && button_pressed) {
+        // ボタンが押し続けられている
+        TickType_t press_duration = xTaskGetTickCount() - button_press_start;
+        
+        // 1秒ごとに進捗を表示
+        static TickType_t last_progress_time = 0;
+        if ((press_duration - last_progress_time) > pdMS_TO_TICKS(1000)) {
+            last_progress_time = press_duration;
+        }
+        
+        if (press_duration > pdMS_TO_TICKS(CHIP_EJECT_TIME_MS)) {
+            // 長押し時間に達した
+            ESP_LOGI(TAG, "メーカチップ送出します");
+            servo_min2max();
+            vTaskDelay(pdMS_TO_TICKS(1000));
+            servo_max2min();
+        }
+    }
+}
+
 // コインセレクタの軽量化された割り込みハンドラ（パルス取りこぼし防止）
 void IRAM_ATTR coin_selector_isr_handler(void* arg)
 {
@@ -527,13 +578,13 @@ void coin_selector_task(void *pvParameters)
                             add_chip_buy_log(time(NULL));
 
                             // MakerChip送出
-                            servo_0to180();
+                            servo_min2max();
 
                             lcd_display_request(LCD_STATE_THANKS);
                             lcd_display_request(LCD_STATE_DATE_TIME);
 
                             vTaskDelay(pdMS_TO_TICKS(1000));
-                            servo_180to0();
+                            servo_max2min();
                             vTaskDelay(pdMS_TO_TICKS(2000));
                             memset(&bank_data, 0, sizeof(bank_data));
                             // save_bank_data_to_nvs();
@@ -595,6 +646,19 @@ esp_err_t init_gpio(void)
     ret = gpio_config(&reset_conf);
     if (ret != ESP_OK) {
         ESP_LOGE(TAG, "Reset button GPIO config failed: %s", esp_err_to_name(ret));
+        return ret;
+    }
+    // チップ排出ボタンピンの設定（プルアップ付き入力）
+    gpio_config_t chip_eject_conf = {
+        .pin_bit_mask = (1ULL << CHIP_EJECT_PIN),
+        .mode = GPIO_MODE_INPUT,
+        .pull_up_en = GPIO_PULLUP_ENABLE,
+        .pull_down_en = GPIO_PULLDOWN_DISABLE,
+        .intr_type = GPIO_INTR_DISABLE
+    };
+    ret = gpio_config(&chip_eject_conf);
+    if (ret != ESP_OK) {
+        ESP_LOGE(TAG, "Chip eject button GPIO config failed: %s", esp_err_to_name(ret));
         return ret;
     }
     
@@ -749,8 +813,10 @@ void app_main(void)
     lcd_display_request(LCD_STATE_STARTING);    //起動中画面表示
 
     // ボタンの初期状態を確認
-    int initial_button_state = gpio_get_level(LOG_BUTTON_PIN);
-    ESP_LOGI(TAG, "リセットボタン初期状態: %d （0=押下、1=未押下）", initial_button_state);
+    gpio_get_level(LOG_BUTTON_PIN);
+    // int initial_button_state = gpio_get_level(LOG_BUTTON_PIN);
+    // ESP_LOGI(TAG, "リセットボタン初期状態: %d （0=押下、1=未押下）", initial_button_state);
+    gpio_get_level(CHIP_EJECT_PIN);
     
     // // 現在の入金状態をシリアルに表示（復元されたデータ）
     // ESP_LOGI(TAG, "前回の合計パルス数を復元しました");
@@ -772,6 +838,8 @@ void app_main(void)
     while (1) {
         // リセットボタンのチェック
         check_reset_button();
+        // チップ送出ボタンのチェック
+        check_chip_eject_button();
 
         vTaskDelay(pdMS_TO_TICKS(100));  // 10ms間隔での処理
 

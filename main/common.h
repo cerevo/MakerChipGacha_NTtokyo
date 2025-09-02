@@ -41,6 +41,7 @@ static const char *TAG = "MC_GACHA";
 #define COIN_SELECTOR_PIN GPIO_NUM_3    // コインセレクタのパルス入力ピン（Mini用）
 #define EXT_LED_PIN       GPIO_NUM_1    // 外部LED用ピン（Mini用）
 #define EXT_BUTTON_PIN    GPIO_NUM_10    // GPIO_NUM_10   // 外部ボタン用ピン（Mini用）
+#define CHIP_EJECT_PIN    GPIO_NUM_2    // チップ排出用ピン
 
 // LCD(SPI)用ピン（Mini用: lcd_ips.c等で利用）
 #define LCD_MOSI_PIN      GPIO_NUM_18   // SDA
@@ -57,6 +58,7 @@ static const char *TAG = "MC_GACHA";
 #define COIN_SELECTOR_PIN GPIO_NUM_4    // コインセレクタのパルス入力ピン
 #define EXT_LED_PIN       GPIO_NUM_0   // 外部LED用ピン
 #define EXT_BUTTON_PIN    GPIO_NUM_5    // 外部ボタン用ピン
+#define CHIP_EJECT_PIN    GPIO_NUM_5    // チップ排出用ピン
 
 // LCD(SPI)用ピン（参考: lcd_ips.c等で利用）
 #define LCD_MOSI_PIN      GPIO_NUM_6    // SDA
@@ -79,6 +81,9 @@ static const char *TAG = "MC_GACHA";
 #define LOG_CLEAR_TIME_MS 5000          // ログクリア
 #define NVS_FORMAT_TIME_MS 10000        // NVSエリアフォーマット時間
 // #define RESET_HOLD_TIME_MS 3000         // リセットボタン長押し時間
+//チップ排出ボタン時間
+#define CHIP_EJECT_TIME_MS 500          // チップ排出ボタン時間
+#define CHIP_EJECT_YOBI_TIME_MS 5000    // チップ排出ボタン予備時間
 
 // 硬貨の種類定義
 typedef enum {
@@ -155,8 +160,8 @@ esp_err_t init_gpio(void);
 bool validate_pulse_sequence(uint32_t pulse_count);  // パルス品質検証関数
 
 void ledc_setup();
-void servo_mintomax(void);
-void servo_maxtomin(void);
+void servo_min2max(void);
+void servo_max2min(void);
 
 // LCD関連関数
 #define LCD_IF_SPI

@@ -38,7 +38,7 @@ void servo_to0(void)
     ledc_update_duty(SERVO_LEDC_MODE, SERVO_LEDC_CHANNEL);
 }
 
-void servo_mintomax(void)
+void servo_min2max(void)
 {
   for (float deg = DEG_MIN; deg <= DEG_MAX; deg += DEG_ADD) {
     ledc_set_duty(SERVO_LEDC_MODE, SERVO_LEDC_CHANNEL, angle_to_duty(deg));
@@ -52,7 +52,7 @@ void servo_mintomax(void)
   */
 }
 
-void servo_maxtomin(void)
+void servo_max2min(void)
 {
   for (float deg = DEG_MAX; deg >= DEG_MIN; deg -= DEG_ADD) {
     ledc_set_duty(SERVO_LEDC_MODE, SERVO_LEDC_CHANNEL, angle_to_duty(deg));
@@ -68,9 +68,9 @@ void servo_maxtomin(void)
 
 void servo_demo_180(void)
 {
-    servo_mintomax();
+    servo_min2max();
     vTaskDelay(pdMS_TO_TICKS(1000));
-    servo_maxtomin();
+    servo_max2min();
     vTaskDelay(pdMS_TO_TICKS(1000));
 }
 

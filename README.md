@@ -37,6 +37,7 @@ Maker Chip Gachaは、ESP32-C3（ESP-IDF）を用いたMakerCHipガチャ用FW�
 	- MakerChip送出
 	- 日時をNVSにロギング
 	- 購入カウントを加算
+- 予備操作：強制チップ送出ボタン押下(500msec以上)でMakerChip送出
 
 ### 3. 購入ログ参照
 - Wifi接続設定画面で参照
@@ -54,7 +55,8 @@ Maker Chip Gachaは、ESP32-C3（ESP-IDF）を用いたMakerCHipガチャ用FW�
 | コイン検知(パルス受信)| GPIO3    | COIN_SELECTOR_PIN  |
 | 外部LED      			| GPIO1    | EXT_LED_PIN        |
 | 外部ボタン   			| GPIO10   | EXT_BUTTON_PIN     |
-| コイン送出サーボモータ| GPIO0    | SERVO_MOTOR_PIN    |
+| チップ送出サーボモータ| GPIO0    | SERVO_MOTOR_PIN    |
+| 強制チップ送出ボタン	| GPIO2    | CHIP_EJECT_PIN    	|
 | LCD SCLK     			| GPIO19   | LCD_SCLK_PIN       |
 | LCD MOSI     			| GPIO18   | LCD_MOSI_PIN       |
 | LCD RST      			| GPIO4    | LCD_RST_PIN        |
