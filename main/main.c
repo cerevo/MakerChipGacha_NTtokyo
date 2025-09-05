@@ -281,10 +281,17 @@ void check_chip_eject_button(void)
     }
     
     if (button_state == 0 && !button_pressed) {
-        // ボタンが押され始めた
+        // ボタンが押され始めた（GPIO2 LOW検出）
         button_pressed = true;
         button_press_start = xTaskGetTickCount();
-        // ESP_LOGI(TAG, "BOOTボタン Pushed");
+        
+        // 残金をゼロにリセット
+        if (bank_data.total_value > 0) {
+            ESP_LOGI(TAG, "GPIO2 LOW検出 - 残金リセット: %lu円 -> 0円", bank_data.total_value);
+            memset(&bank_data, 0, sizeof(bank_data));
+            set_system_state(SYSTEM_STATE_IDLE);
+            lcd_display_request(LCD_STATE_INSERT);
+        }
 
     } else if (button_state == 1 && button_pressed) {
         // ボタンが離された
