@@ -10,16 +10,18 @@
 #include "web_config.h"
 #include <time.h>
 
-// 1パルス=100円換算用
-uint32_t total_pulse_count = 0;
 // 入金データの実体定義
 coin_data_t bank_data = {0};
-uint32_t total_value = 0;
 
 QueueHandle_t coin_event_queue = NULL;
 SemaphoreHandle_t nvs_mutex = NULL;  // NVS保存の排他制御用
 SemaphoreHandle_t lcd_mutex = NULL;  // LCD表示の排他制御用
 QueueHandle_t lcd_update_queue = NULL;  // LCD更新要求用キュー
+
+// システム状態管理
+system_state_t current_system_state = SYSTEM_STATE_IDLE;
+SemaphoreHandle_t system_state_mutex = NULL;
+QueueHandle_t purchase_button_queue = NULL;
 
 // パルスカウント用の変数（精度向上のため追加変数）
 static volatile uint32_t pulse_count = 0;
@@ -41,6 +43,26 @@ static volatile uint32_t rejected_quality = 0;     // 品質不良で拒否さ�
 // 500円認識ログ用実体
 log_entry_t log_entries[MAX_LOG_ENTRIES] = {0};
 uint16_t log_count = 0;
+
+// システム状態管理関数
+void set_system_state(system_state_t new_state) {
+    if (system_state_mutex != NULL) {
+        xSemaphoreTake(system_state_mutex, portMAX_DELAY);
+        current_system_state = new_state;
+        xSemaphoreGive(system_state_mutex);
+        ESP_LOGI(TAG, "システム状態変更: %d", new_state);
+    }
+}
+
+system_state_t get_system_state(void) {
+    system_state_t state = SYSTEM_STATE_IDLE;
+    if (system_state_mutex != NULL) {
+        xSemaphoreTake(system_state_mutex, portMAX_DELAY);
+        state = current_system_state;
+        xSemaphoreGive(system_state_mutex);
+    }
+    return state;
+}
 
 esp_err_t load_log_from_nvs(void) {
     nvs_handle_t nvs_handle;
@@ -365,141 +387,6 @@ void IRAM_ATTR coin_selector_isr_handler(void* arg)
     uint32_t event = 1;
     xQueueSendFromISR(coin_event_queue, &event, NULL);
 }
-// パルス品質検証関数（パルス取りこぼし防止のため緩和版）
-bool validate_pulse_sequence(uint32_t pulse_count)
-{
-    if (pulse_count < 1) {
-        ESP_LOGW(TAG, "パルス数が少なすぎます: %lu", pulse_count);
-        return false;
-    }
-    
-    // 単一パルス（1パルス）の場合は簡略化して常に受理
-    if (pulse_count == 1) {
-        // ESP_LOGI(TAG, "単一パルス（1パルス）として受理");
-        return true;
-    }
-    
-    // 複数パルスの場合はさらに寛容に（パルス取りこぼし対策）
-    if (interval_index >= 1) {
-        uint32_t total_interval = 0;
-        uint32_t min_interval = pulse_intervals[0];
-        uint32_t max_interval = pulse_intervals[0];
-        
-        // 平均、最小、最大パルス間隔を計算
-        for (int i = 0; i < interval_index; i++) {
-            total_interval += pulse_intervals[i];
-            if (pulse_intervals[i] < min_interval) min_interval = pulse_intervals[i];
-            if (pulse_intervals[i] > max_interval) max_interval = pulse_intervals[i];
-        }
-        
-        uint32_t avg_interval = total_interval / interval_index;
-        uint32_t variation = max_interval - min_interval;
-        
-        // ESP_LOGI(TAG, "パルス品質分析 - 平均間隔: %lums, 最小: %lums, 最大: %lums, 変動: %lums", 
-        //          avg_interval, min_interval, max_interval, variation);
-        
-        // パルス間隔変動の許容を実特性に合わせて設定（1.5倍まで）
-        if (variation > avg_interval * 1.5) {
-            ESP_LOGW(TAG, "パルス間隔の変動が大きすぎます（変動: %lums > 許容値: %lums）", 
-                     variation, (uint32_t)(avg_interval * 1.5));
-            return false;
-        }
-        
-        // 平均パルス間隔の範囲を実特性に合わせて設定（100-200ms）
-        if (avg_interval < 100 || avg_interval > 200) {
-            ESP_LOGW(TAG, "平均パルス間隔が範囲外です: %lums（許容範囲: 100-200ms）", avg_interval);
-            return false;
-        }
-    }
-    
-    // 総パルス時間のチェックを大幅に緩和
-    TickType_t total_pulse_time = last_pulse_time - first_pulse_time;
-    uint32_t total_time_ms = (uint32_t)(total_pulse_time * portTICK_PERIOD_MS);
-    
-    // ESP_LOGI(TAG, "パルス列総時間: %lums", total_time_ms);
-    
-    // 総時間チェックをパルス数1-6に合わせて調整
-    if (total_time_ms < (pulse_count * 50)) {  // 最低50ms/パルス（小パルス数対応）
-        ESP_LOGW(TAG, "パルス列が短すぎます: %lums（最低: %lums）", total_time_ms, pulse_count * 50);
-        return false;
-    }
-    
-    if (total_time_ms > (pulse_count * 300)) {  // 最大300ms/パルス（小パルス数対応）
-        ESP_LOGW(TAG, "パルス列が長すぎます: %lums（最大: %lums）", total_time_ms, pulse_count * 300);
-        return false;
-    }
-    
-    // ESP_LOGI(TAG, "パルス品質検証合格: %luパルス", pulse_count);
-    return true;
-}
-int get_coin_index(uint32_t pulse_count)
-{
-    // 1円、10円、500円硬貨のデバッグ強化（パルス数1-6対応）
-    if (pulse_count >= 1 && pulse_count <= 3) {
-        // ESP_LOGI(TAG, "★ 1円/5円/10円硬貨候補を詳細分析: %luパルス", pulse_count);
-    }
-    if (pulse_count >= 4 && pulse_count <= 6) {
-        // ESP_LOGI(TAG, "★ 50円/100円/500円硬貨候補を詳細分析: %luパルス", pulse_count);
-    }
-    
-    // 厳密なマッチング（最優先）
-    switch (pulse_count) {
-        case COIN_1_YEN:   return 0;  // 1円
-        case COIN_5_YEN:   return 1;  // 5円
-        case COIN_10_YEN:  return 2;  // 10円
-        case COIN_50_YEN:  return 3;  // 50円
-        case COIN_100_YEN: return 4;  // 100円
-        case COIN_500_YEN: 
-            ESP_LOGI(TAG, "★ 500円硬貨を厳密マッチで認識: %luパルス", pulse_count);
-            return 5;  // 500円
-    }
-    
-    // ノイズ対応：最も近い値との距離を計算して最適マッチを判定
-    int min_distance = INT_MAX;
-    int best_match = -1;
-    
-    const int coin_pulses[] = {COIN_1_YEN, COIN_5_YEN, COIN_10_YEN, COIN_50_YEN, COIN_100_YEN, COIN_500_YEN};
-    const char* coin_names[] = {"1円", "5円", "10円", "50円", "100円", "500円"};
-    
-    for (int i = 0; i < 6; i++) {
-        int distance = abs((int)pulse_count - coin_pulses[i]);
-        if (distance <= 1 && distance < min_distance) {  // ±1パルスに戻す（厳密化）
-            min_distance = distance;
-            best_match = i;
-            
-            // 1円、10円、500円硬貨の場合は特別にログ出力
-            if (i == 0 || i == 2 || i == 5) {
-                ESP_LOGI(TAG, "★ %s硬貨を距離ベースで認識: パルス%lu、距離%d", coin_names[i], pulse_count, distance);
-            }
-        }
-    }
-    
-    if (best_match >= 0) {
-        ESP_LOGW(TAG, "%sと推定（パルス数: %lu、期待値: %d、距離: %d）", 
-                 coin_names[best_match], pulse_count, coin_pulses[best_match], min_distance);
-        return best_match;
-    }
-    
-    // どの硬貨にも近くない場合は、参考情報をログ出力
-    ESP_LOGW(TAG, "不明なパルス数: %lu（全硬貨との距離: ", pulse_count);
-    for (int i = 0; i < 6; i++) {
-        int distance = abs((int)pulse_count - coin_pulses[i]);
-        ESP_LOGW(TAG, "%s=%d(距離%d) ", coin_names[i], coin_pulses[i], distance);
-    }
-    ESP_LOGW(TAG, "）");
-    
-    return -1; // 不明な硬貨
-}
-
-// 硬貨の種類名を取得する関数
-const char* get_coin_name(int coin_index)
-{
-    const char* coin_names[] = {"1円", "5円", "10円", "50円", "100円", "500円"};
-    if (coin_index >= 0 && coin_index < 6) {
-        return coin_names[coin_index];
-    }
-    return "不明";
-}
 
 // パルス統計情報を表示する関数（パルス取りこぼし監視）
 void display_pulse_statistics(void)
@@ -537,6 +424,79 @@ void lcd_display_task(void *pvParameters)
 }
 
 // 1パルス=100円換算のコインセレクタタスク
+// 購入ボタン監視タスク（非同期処理）
+void purchase_button_task(void *pvParameters)
+{
+    ESP_LOGI(TAG, "購入ボタン監視タスク開始");
+    TickType_t coin_hold_timer = 0;
+    bool coin_hold_active = false;
+    
+    while (1) {
+        system_state_t state = get_system_state();
+        
+        if (state == SYSTEM_STATE_READY_TO_BUY) {
+            // ボタン押下をチェック
+            if (ext_button_pressed()) {
+                ESP_LOGI(TAG, "購入ボタンが押されました");
+                set_system_state(SYSTEM_STATE_PROCESSING);
+                
+                ext_led_off();
+                
+                // ロギング（日時記録＆カウント更新）
+                add_chip_buy_log(time(NULL));
+                
+                // MakerChip送出
+                servo_min2max();
+                
+                lcd_display_request(LCD_STATE_THANKS);
+                lcd_display_request(LCD_STATE_DATE_TIME);
+                
+                vTaskDelay(pdMS_TO_TICKS(1000));
+                servo_max2min();
+                vTaskDelay(pdMS_TO_TICKS(2000));
+                
+                // 購入完了後、500円分のみ減額し残金を保持
+                uint32_t remaining_value = bank_data.total_value - 500;
+                uint32_t remaining_pulses = remaining_value / 100;
+                
+                bank_data.total_value = remaining_value;
+                bank_data.total_pulse_count = remaining_pulses;
+                
+                ESP_LOGI(TAG, "購入完了 - 500円減額、残金: %lu円", remaining_value);
+                
+                // 残金に応じて状態を決定
+                if (remaining_value >= 500) {
+                    // 残金で再度購入可能
+                    set_system_state(SYSTEM_STATE_READY_TO_BUY);
+                    lcd_display_request(LCD_STATE_PRESS_BUTTON);
+                    ESP_LOGI(TAG, "残金で再購入可能");
+                } else if (remaining_value > 0) {
+                    // 残金あり、追加投入待ち
+                    set_system_state(SYSTEM_STATE_COIN_INSERTED);
+                    lcd_display_request(LCD_STATE_AMOUNT);
+                    ext_led_off();
+                    ESP_LOGI(TAG, "残金あり、追加投入待ち");
+                } else {
+                    // 残金なし、アイドル状態
+                    set_system_state(SYSTEM_STATE_IDLE);
+                    lcd_display_request(LCD_STATE_INSERT);
+                    ESP_LOGI(TAG, "残金なし、アイドル状態");
+                }
+                
+            } else {
+                // LEDを点滅させてボタン押下を促す
+                ext_led_on();
+                vTaskDelay(pdMS_TO_TICKS(200));
+                ext_led_off();
+                vTaskDelay(pdMS_TO_TICKS(200));
+            }
+        } else {
+            // その他の状態では通常の待機
+            vTaskDelay(pdMS_TO_TICKS(100));
+        }
+    }
+}
+
 void coin_selector_task(void *pvParameters)
 {
     uint32_t event;
@@ -550,56 +510,29 @@ void coin_selector_task(void *pvParameters)
         } else {
             // タイムアウト - パルス列の終了と判定
             if (pulse_count > 0 && pulse_sequence_active) {
-                // ESP_LOGI(TAG, "パルス列終了: %luパルス", pulse_count);
-                bool is_valid = validate_pulse_sequence(pulse_count);
-                if (is_valid) {
-                    int coin_index = get_coin_index(pulse_count);
-                    if (coin_index >= 0 && coin_index < 6) {
-                        static const uint32_t coin_values[6] = {1, 5, 10, 50, 100, 500};
-                        bank_data.coin_count[coin_index]++;
-                        bank_data.total_coins++;
-                        bank_data.total_value += coin_values[coin_index];
-                        ESP_LOGI(TAG, "コイン認識: %s (%lu円) 合計: %lu円", get_coin_name(coin_index), coin_values[coin_index], bank_data.total_value);
-                        // lcd_show_amount(bank_data.total_value);
-                        
-
-                        if (bank_data.total_value >= 500) {
-                            lcd_display_request(LCD_STATE_PRESS_BUTTON);
-
-                            while (!ext_button_pressed()) {
-                                ext_led_on();
-                                vTaskDelay(pdMS_TO_TICKS(200));
-                                ext_led_off();
-                                vTaskDelay(pdMS_TO_TICKS(200));
-                            }
-                            ext_led_off();
-
-                            // ロギング（日時記録＆カウント更新）
-                            add_chip_buy_log(time(NULL));
-
-                            // MakerChip送出
-                            servo_min2max();
-
-                            lcd_display_request(LCD_STATE_THANKS);
-                            lcd_display_request(LCD_STATE_DATE_TIME);
-
-                            vTaskDelay(pdMS_TO_TICKS(1000));
-                            servo_max2min();
-                            vTaskDelay(pdMS_TO_TICKS(2000));
-                            memset(&bank_data, 0, sizeof(bank_data));
-                            // save_bank_data_to_nvs();
-
-                            lcd_display_request(LCD_STATE_INSERT);
-                        } else {
-                            lcd_display_request(LCD_STATE_AMOUNT);
-                            ext_led_off();
-                            // save_bank_data_to_nvs();
-                        }
-                    } else {
-                        ESP_LOGW(TAG, "不明なコイン: %luパルス", pulse_count);
+                ESP_LOGI(TAG, "パルス列終了: %luパルス", pulse_count);
+                
+                // 1パルス=100円の単純計算（外部コインセレクタが種別判別済み）
+                system_state_t current_state = get_system_state();
+                uint32_t pulse_value = pulse_count * 100;  // 1パルス=100円
+                
+                // システム状態に関係なく常にコイン投入量を累積
+                bank_data.total_pulse_count += pulse_count;
+                bank_data.total_value += pulse_value;
+                ESP_LOGI(TAG, "コイン受信: %luパルス (%lu円) 合計: %lu円", pulse_count, pulse_value, bank_data.total_value);
+                
+                // システム状態を更新
+                if (bank_data.total_value >= 500) {
+                    if (current_state != SYSTEM_STATE_PROCESSING) {
+                        set_system_state(SYSTEM_STATE_READY_TO_BUY);
+                        lcd_display_request(LCD_STATE_PRESS_BUTTON);
                     }
                 } else {
-                    ESP_LOGW(TAG, "✗ パルス品質が不正のため無視: %luパルス", pulse_count);
+                    if (current_state == SYSTEM_STATE_IDLE || current_state == SYSTEM_STATE_COIN_INSERTED) {
+                        set_system_state(SYSTEM_STATE_COIN_INSERTED);
+                    }
+                    lcd_display_request(LCD_STATE_AMOUNT);
+                    ext_led_off();
                 }
                 pulse_count = 0;
                 pulse_sequence_active = false;
@@ -719,6 +652,9 @@ void app_main(void)
     ESP_ERROR_CHECK(ret);
     load_log_from_nvs();
     ESP_LOGI(TAG, "NVSが初期化されました");
+    
+    // システム状態を初期化
+    current_system_state = SYSTEM_STATE_IDLE;
 
     // ネットワーク初期化は一度だけ
     ESP_ERROR_CHECK(esp_netif_init());
@@ -769,6 +705,20 @@ void app_main(void)
         return;
     }
     
+    // システム状態管理用ミューテックスの作成
+    system_state_mutex = xSemaphoreCreateMutex();
+    if (system_state_mutex == NULL) {
+        ESP_LOGE(TAG, "Failed to create system state mutex");
+        return;
+    }
+    
+    // 購入ボタン通知キューの作成
+    purchase_button_queue = xQueueCreate(5, sizeof(uint8_t));
+    if (purchase_button_queue == NULL) {
+        ESP_LOGE(TAG, "Failed to create purchase button queue");
+        return;
+    }
+    
     // NVS保存用ミューテックスの作成
     nvs_mutex = xSemaphoreCreateMutex();
     if (nvs_mutex == NULL) {
@@ -795,6 +745,10 @@ void app_main(void)
     // コインセレクタタスクを早期に作成（最高優先度）
     xTaskCreate(coin_selector_task, "coin_selector", 2048, NULL, 20, NULL);  // 最高優先度20
     // ESP_LOGI(TAG, "コインセレクタタスクを開始しました（最高優先度）");
+    
+    // 購入ボタン監視タスクを作成（高優先度）
+    xTaskCreate(purchase_button_task, "purchase_button", 2048, NULL, 15, NULL);  // 高優先度15
+    ESP_LOGI(TAG, "購入ボタン監視タスクを開始しました");
     
     // LCD表示タスクを作成（低優先度）
     xTaskCreate(lcd_display_task, "lcd_display", 2048, NULL, 5, NULL);  // 低優先度5

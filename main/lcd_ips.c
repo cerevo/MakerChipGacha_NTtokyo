@@ -12,9 +12,8 @@ static spi_device_handle_t lcd_spi = NULL;
 static bool lcd_initialized = false;
 extern SemaphoreHandle_t lcd_mutex;
 
-// main.cの合計金額・パルス数を参照
-extern uint32_t total_value;
-extern uint32_t total_pulse_count;
+// main.cの投入データを参照
+extern coin_data_t bank_data;
 
 // LCD描画色
 uint16_t color_back;    // 背景色

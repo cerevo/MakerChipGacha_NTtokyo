@@ -1,6 +1,6 @@
 {
   "idf.flashType": "UART",
-  "idf.portWin": "COM5",
+  "idf.portWin": "COM17",
   "idf.openOcdConfigs": [
     "board/esp32c3-builtin.cfg"
   ],
@@ -17,6 +17,7 @@
     "--compile-commands-dir=c:\\_Cerevo\\development\\ESP32\\workspace\\MakerChipGacha\\Gacha_100-500_LCD(IPS---)\\build"
   ],
   "files.associations": {
-    "common.h": "c"
+    "common.h": "c",
+    "lcd_ips.h": "c"
   }
 }

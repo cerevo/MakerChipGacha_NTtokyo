@@ -12,7 +12,7 @@ void lcd_draw_string_centered(int row, const char* str);
 #define LCD_WIDTH 172
 #define LCD_HEIGHT 320
 #define LCD_SPI_HOST SPI2_HOST
-#define LCD_SPI_CLOCK_HZ (10 * 1000 * 1000)  // 10MHz（安定性重視）
+#define LCD_SPI_CLOCK_HZ (1 * 1000 * 1000)  // 10MHz（安定性重視）
 
 #define POSI_Y_TITLE    0
 #define POSI_Y_MESSAGE  90

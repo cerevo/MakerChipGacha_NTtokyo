@@ -82,28 +82,13 @@ static const char *TAG = "MC_GACHA";
 #define NVS_FORMAT_TIME_MS 10000        // NVSエリアフォーマット時間
 // #define RESET_HOLD_TIME_MS 3000         // リセットボタン長押し時間
 //チップ排出ボタン時間
-#define CHIP_EJECT_TIME_MS 500          // チップ排出ボタン時間
+#define CHIP_EJECT_TIME_MS 100          // チップ排出ボタン時間
 #define CHIP_EJECT_YOBI_TIME_MS 5000    // チップ排出ボタン予備時間
 
-// 硬貨の種類定義
-typedef enum {
-    COIN_1_YEN = 100,    // 1円
-    COIN_5_YEN = 105,    // 5円
-    COIN_10_YEN = 110,   // 10円
-    COIN_50_YEN = 150,   // 50円
-    COIN_100_YEN = 1,  // 100円
-    COIN_500_YEN = 5   // 500円
-} coin_type_t;
-//※メーカーチップガチャとして100円と500円のみを有効
-
-// 入金データ構造
+// 入金データ構造（1パルス=100円の単純計算）
 typedef struct {
-    uint32_t total_coins;
-    uint32_t total_value;
-    uint32_t coin_count[6];
-    uint32_t coin_values[6];
-    char ssid[33];      // Wi-Fi SSID
-    char password[65];  // Wi-Fiパスワード
+    uint32_t total_pulse_count;  // 受信した総パルス数
+    uint32_t total_value;        // 投入金額（パルス数×100円）
 } coin_data_t;
 // 入金データ
 extern coin_data_t bank_data;
@@ -130,6 +115,14 @@ extern SemaphoreHandle_t nvs_mutex;  // NVS保存の排他制御用
 extern SemaphoreHandle_t lcd_mutex;  // LCD表示の排他制御用
 extern QueueHandle_t lcd_update_queue;  // LCD更新要求用キュー
 
+// システム状態管理（コイン投入の継続保持用）
+typedef enum {
+    SYSTEM_STATE_IDLE,          // アイドル状態：コイン投入待ち
+    SYSTEM_STATE_COIN_INSERTED, // コイン投入済み：追加投入可能
+    SYSTEM_STATE_READY_TO_BUY,  // 購入準備完了：ボタン押下待ち
+    SYSTEM_STATE_PROCESSING     // 処理中：チップ送出中
+} system_state_t;
+
 // LCD表示状態管理
 typedef enum {
     LCD_STATE_TITLE,        // 画面：タイトル表示
@@ -145,19 +138,22 @@ typedef enum {
 
 void lcd_display_request(lcd_disp_state_t request);
 
+// システム状態管理
+extern system_state_t current_system_state;
+extern SemaphoreHandle_t system_state_mutex;
+extern QueueHandle_t purchase_button_queue;  // 購入ボタン押下通知用キュー
+
+void set_system_state(system_state_t new_state);
+system_state_t get_system_state(void);
+void purchase_button_task(void *pvParameters);  // 購入ボタン監視タスク
+
 // 関数プロトタイプ宣言
-// esp_err_t load_bank_data_from_nvs(void);
-// esp_err_t save_bank_data_to_nvs(void);
-// esp_err_t reset_bank_data(void);
 void check_reset_button(void);
 void coin_selector_isr_handler(void* arg);
-int get_coin_index(uint32_t pulse_count);
-const char* get_coin_name(int coin_index);
 void display_bank_status(void);
 void display_pulse_statistics(void);  // パルス統計表示関数
 void coin_selector_task(void *pvParameters);
 esp_err_t init_gpio(void);
-bool validate_pulse_sequence(uint32_t pulse_count);  // パルス品質検証関数
 
 void ledc_setup();
 void servo_min2max(void);
